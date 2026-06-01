@@ -4,12 +4,32 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "apeawake"
-version = "0.1.0"
+version = "0.5.1"
 description = "Keep your laptop awake while an AI agent finishes its task"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
+keywords = ["claude", "ai", "sleep", "caffeinate", "tui"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Utilities",
+]
 dependencies = ["textual>=0.60"]
+
+[project.urls]
+Homepage = "https://github.com/RobinDFeder/apeawake"
+Source = "https://github.com/RobinDFeder/apeawake"
+"Bug Tracker" = "https://github.com/RobinDFeder/apeawake/issues"
 
 [project.scripts]
 apeawake = "apeawake.cli:main"

@@ -1,79 +1,132 @@
 # 🦍 ApeAwake
 
-Keep your laptop awake while an AI agent finishes its task. Close the lid, take a walk — ApeAwake holds the sleep lock until the job is done, then lets your machine sleep normally.
+Intelligent wrapper for Claude Code. ApeAwake launches Claude, keeps your laptop awake for the full session, auto-approves permission prompts based on your preference, and presents a PR-style diff review when Claude finishes.
 
-Works on **macOS**, **Linux**, and **Windows** with no external Python dependencies.
+Works on **macOS** and **Linux**. Windows supports legacy watch mode only.
+
+---
+
+## Prerequisites
+
+- **Python 3.9+**
+- **[Claude Code](https://claude.ai/download)** installed and available on your PATH (`claude --version` should succeed)
 
 ---
 
 ## Install
 
 ```bash
-pip install -e .
+pipx install apeawake
 ```
 
-This registers the `apeawake` command globally.
+Or install directly from source:
+
+```bash
+pipx install git+https://github.com/RobinDFeder/apeawake
+```
+
+For local development:
+
+```bash
+git clone https://github.com/RobinDFeder/apeawake
+cd apeawake
+pip install -e .
+```
 
 ---
 
 ## Usage
 
-### Wrap mode — launch and own the process
+### Default — TUI session mode
 
 ```bash
-apeawake -- claude --task "refactor the auth module"
-apeawake -- aider --model gpt-4o --file src/main.py
-apeawake -- python train.py
+apeawake
 ```
 
-ApeAwake spawns your command, acquires the sleep lock, and releases it the moment the process exits.
+Launches a three-phase session:
 
-### Watch mode — attach to a running process
+1. **Config screen** — pick an approval mode (see below)
+2. **Claude session** — Claude Code runs in a PTY relay; sleep lock is held; prompts are auto-approved per your chosen mode
+3. **Diff review** — when Claude goes idle, a side-by-side diff lets you keep or revert changes file by file
+
+### Skip the config screen
 
 ```bash
-# Start your agent in one terminal
-claude --task "build the dashboard" &
-AGENT_PID=$!
-
-# Attach ApeAwake in another (or the same)
-apeawake --watch $AGENT_PID
+apeawake --mode all      # auto-approve every Claude prompt
+apeawake --mode edits    # auto-approve file edits; pause on shell commands
+apeawake --mode ask      # never auto-approve; you handle every prompt
 ```
 
-### Options
+### Legacy watch mode (headless)
+
+Attach to an already-running process by PID and hold the sleep lock until it exits. No TUI, no diff review. Works on Windows.
+
+```bash
+apeawake --watch <PID>
+```
+
+---
+
+## Approval modes
+
+| Mode | Behavior |
+|---|---|
+| `all` | Auto-answers every Claude permission prompt with yes |
+| `edits` | Auto-approves file edits; pauses on bash/shell commands |
+| `ask` | Never auto-approves; every prompt requires your input |
+
+---
+
+## Options
 
 | Flag | Description | Default |
 |---|---|---|
-| `--watch PID` | Watch an existing process by PID | — |
-| `--interval N` | Poll interval in seconds | `2.0` |
+| `--mode` / `-m` | Skip config TUI; use `all`, `edits`, or `ask` | — |
+| `--idle SECONDS` | CPU-idle seconds before declaring Claude done | `60` |
+| `--watch PID` / `-w` | (Legacy) watch an existing process by PID | — |
+| `--interval SECONDS` / `-i` | Poll interval in seconds | `2.0` |
+
+---
+
+## Diff review keys
+
+After Claude finishes, the diff screen shows each changed file:
+
+| Key | Action |
+|---|---|
+| `K` | Keep current file |
+| `R` | Revert current file |
+| `A` | Keep all files |
+| `D` | Discard all files |
+| `Q` | Quit |
+
+If you don't interact with the diff screen for 10 minutes, the sleep lock is released so your laptop can sleep normally. The screen stays open — interacting with it re-acquires the lock.
 
 ---
 
 ## How it works
 
+### Sleep backends
+
 | OS | Mechanism |
 |---|---|
-| macOS | `caffeinate -dims` (prevents display, idle, disk, and system sleep) |
+| macOS | `caffeinate -dims -s` + `pmset` power settings (requires sudo) |
 | Linux | `systemd-inhibit --what=sleep:idle:handle-lid-switch` |
 | Linux (fallback) | `xdg-screensaver reset` loop (screensaver only, no lid-close) |
-| Windows | `SetThreadExecutionState` with `ES_SYSTEM_REQUIRED \| ES_AWAYMODE_REQUIRED` |
+| Windows | Legacy watch mode only — use `apeawake --watch <PID>` |
 
-The sleep lock lifetime is tied directly to your process — no manual `--stop` needed. Ctrl+C also releases cleanly.
+### macOS power management
+
+On macOS, ApeAwake uses `sudo pmset` to disable standby, hibernate, and battery sleep for the duration of the session — so closing the lid on battery won't interrupt Claude mid-task. Your original settings are restored automatically when the session ends. You'll be prompted for your password once at startup; ApeAwake keeps the sudo token alive in the background for the full session.
 
 ---
 
-## Example session
+## Contributing
 
-```
-$ apeawake -- claude --task "write unit tests for billing.py"
+Bug reports and pull requests are welcome. Please open an issue first for any significant change.
 
-🦍  ApeAwake — wrap mode
-    Backend : caffeinate (macOS)
-    Command : claude --task write unit tests for billing.py
+---
 
-✓  Sleep lock acquired (PID 48291). Laptop will stay awake.
-   Close the lid freely — ApeAwake has you covered.
+## License
 
-   ⏱  Running... 4m 12s
-   ✓  Task finished in 4m 12s. Releasing sleep lock.
-   Exit code: 0
-```
+MIT — see [LICENSE](LICENSE).
