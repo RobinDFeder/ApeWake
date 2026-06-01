@@ -100,12 +100,29 @@ def main() -> None:
     mode_map = {"all": "all", "edits": "edits_only", "ask": "ask"}
     approval_mode = mode_map.get(args.mode) if args.mode else None
 
-    # Apply pmset BEFORE any TUI starts so sudo prompt gets a real terminal
     if sys.platform == "darwin":
         from .backends.macos import apply_pmset_now, restore_pmset_now
+
+        # Cache sudo credentials upfront and keep them alive for the full session
+        print("\n🦍  ApeAwake needs sudo access for power management.")
+        print("   Enter your password once — it will be cached for the session.\n")
+        os.system("sudo -v")
+
+        # Background thread refreshes sudo token every 4 minutes (default expires in 5)
+        import threading
+        _sudo_keep_alive = threading.Event()
+
+        def _refresh_sudo():
+            while not _sudo_keep_alive.wait(timeout=240):  # 4 minutes
+                os.system("sudo -v -n")  # -n = non-interactive, uses cached token
+
+        sudo_thread = threading.Thread(target=_refresh_sudo, daemon=True)
+        sudo_thread.start()
+
         apply_pmset_now()
     else:
-        restore_pmset_now = lambda: None  # no-op on non-mac
+        restore_pmset_now = lambda: None
+        _sudo_keep_alive = None
 
     try:
         from .session import Session
@@ -116,8 +133,8 @@ def main() -> None:
             approval_mode=approval_mode,  # type: ignore[arg-type]
         )
     finally:
-        # Restore pmset AFTER all TUIs exit so sudo prompt gets a real terminal
         if sys.platform == "darwin":
+            _sudo_keep_alive.set()  # stop the refresh thread
             restore_pmset_now()
 
 

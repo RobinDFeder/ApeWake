@@ -110,6 +110,27 @@ def restore_pmset_now() -> None:
     print("   ✓  Power management restored.\n")
 
 
+def release_pmset_silent() -> None:
+    """
+    Silently restore sleep-related pmset settings using cached sudo token.
+    Called by the inactivity watchdog when releasing lock mid-session.
+    Does not print anything — runs in background.
+    """
+    # Uses cached sudo token from sudo -v at startup
+    sleep_settings = [
+        ("-a", "sleep",         "1"),
+        ("-a", "disksleep",     "10"),
+        ("-a", "hibernatemode", "3"),
+        ("-a", "standby",       "1"),
+        ("-b", "sleep",         "1"),
+        ("-b", "disksleep",     "10"),
+        ("-b", "standby",       "1"),
+        ("-b", "disablesleep",  "0"),
+    ]
+    for target, key, value in sleep_settings:
+        os.system(f"sudo -n pmset {target} {key} {value} 2>/dev/null")
+
+
 class MacOSBackend(SleepBackend):
     """
     Prevents sleep on macOS using caffeinate.

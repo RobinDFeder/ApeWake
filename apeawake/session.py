@@ -345,14 +345,61 @@ class Session:
         # claude_pid exits. We don't wait for C — it's a detached daemon.
 
         # ── Phase 3: Diff review TUI ──────────────────────────────────────────
-        # Acquire a separate sleep lock so the laptop stays awake during review.
+        import threading
+
+        DIFF_INACTIVITY_MINUTES = 10
+        DIFF_INACTIVITY_TIMEOUT = DIFF_INACTIVITY_MINUTES * 60
+
         backend = get_backend()
         backend.acquire()
+
+        _user_interacted = threading.Event()
+        _watchdog_released = threading.Event()
+
+        def _inactivity_watchdog():
+            """
+            If user doesn't interact with diff screen for N minutes:
+            1. Release caffeinate (laptop can sleep again)
+            2. Silently restore pmset sleep settings via cached sudo token
+            Diff screen stays visible — laptop just sleeps normally if lid closed.
+            """
+            if not _user_interacted.wait(timeout=DIFF_INACTIVITY_TIMEOUT):
+                try:
+                    backend.release()
+                except Exception:
+                    pass
+                if sys.platform == "darwin":
+                    from .backends.macos import release_pmset_silent
+                    release_pmset_silent()
+                _watchdog_released.set()
+                try:
+                    with open(f"/tmp/apeawake_{claude_pid}.log", "a") as f:
+                        import time as _time
+                        f.write(
+                            f"{_time.strftime('%H:%M:%S')} diff screen inactive for "
+                            f"{DIFF_INACTIVITY_MINUTES}m — sleep lock released\n"
+                        )
+                except OSError:
+                    pass
+
+        watchdog = threading.Thread(target=_inactivity_watchdog, daemon=True)
+        watchdog.start()
+
         try:
             from .tui.diff_screen import DiffApp
-            result = DiffApp(diff_manager=diff_manager).run()
+            result = DiffApp(
+                diff_manager=diff_manager,
+                on_first_interaction=lambda: _user_interacted.set(),
+                reacquire_lock=lambda: (
+                    backend.acquire() if _watchdog_released.is_set() else None
+                ),
+            ).run()
         finally:
-            backend.release()
+            _user_interacted.set()  # unblock watchdog if still waiting
+            try:
+                backend.release()
+            except Exception:
+                pass
 
         # Print summary
         if result:

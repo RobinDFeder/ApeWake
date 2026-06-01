@@ -14,7 +14,7 @@ from typing import Optional
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
-from textual.widgets import Button, Footer, Header, Label, Static
+from textual.widgets import Button, Label, Static
 
 
 def _git_status(working_dir: str) -> str:
@@ -46,18 +46,19 @@ class ConfigApp(App[Optional[str]]):
     CSS = """
     Screen {
         align: center middle;
+        background: $background;
     }
     #container {
-        width: 64;
+        width: 60;
         height: auto;
-        padding: 2 3;
-        border: solid $primary;
+        padding: 2 4;
+        border: round $primary;
         background: $surface;
     }
     #logo {
         text-align: center;
         color: $accent;
-        margin-bottom: 1;
+        margin-bottom: 0;
     }
     #subtitle {
         text-align: center;
@@ -71,13 +72,38 @@ class ConfigApp(App[Optional[str]]):
         width: 100%;
         margin-bottom: 1;
     }
+    Button:focus > .button--label {
+        text-style: none;
+        background: transparent;
+    }
+    Button:focus {
+        text-style: none;
+    }
+    #btn-all:focus {
+        background: $success 30%;
+        border: tall $success;
+    }
+    #btn-edits:focus {
+        background: $panel 50%;
+        border: tall $primary;
+    }
+    #btn-ask:focus {
+        background: $warning 30%;
+        border: tall $warning;
+    }
     #git-info {
         margin-top: 2;
+        border-top: solid $panel;
+        padding-top: 1;
         color: $text-muted;
     }
     #workdir {
-        margin-top: 1;
         color: $text-muted;
+    }
+    #quit-hint {
+        text-align: right;
+        color: $text-muted;
+        margin-top: 1;
     }
     """
 
@@ -89,36 +115,29 @@ class ConfigApp(App[Optional[str]]):
         self._git_info = _git_status(working_dir)
 
     def compose(self) -> ComposeResult:
-        yield Header(show_clock=False)
         yield Vertical(
-            Label(
-                "[bold]  ApeAwake[/bold]",
-                id="logo",
-            ),
-            Label(
-                "Intelligent wrapper for Claude Code",
-                id="subtitle",
-            ),
-            Label("[bold]Choose an approval mode:[/bold]", id="mode-label"),
+            Label("[bold]ApeAwake[/bold]", id="logo"),
+            Label("Intelligent wrapper for Claude Code", id="subtitle"),
+            Label("[bold]Choose an approval mode[/bold]", id="mode-label"),
             Button(
-                "Approve All\n[dim]Auto-answer every Claude permission prompt with yes[/dim]",
+                "Approve All\nAuto-answer every Claude permission prompt with yes",
                 id="btn-all",
                 variant="success",
             ),
             Button(
-                "Approve Edits Only\n[dim]Auto-approve file edits; pause on shell commands[/dim]",
+                "Approve Edits Only\nAuto-approve file edits; pause on shell commands",
                 id="btn-edits",
             ),
             Button(
-                "Ask Me Each Time\n[dim]Never auto-approve; you handle every prompt[/dim]",
+                "Ask Me Each Time\nNever auto-approve; you handle every prompt",
                 id="btn-ask",
                 variant="warning",
             ),
             Static(self._git_info, id="git-info"),
             Static(f"[dim]{self._working_dir}[/dim]", id="workdir"),
+            Static("[dim]q · quit[/dim]", id="quit-hint"),
             id="container",
         )
-        yield Footer()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         mode_map = {

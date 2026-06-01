@@ -45,7 +45,8 @@ class BackgroundMonitor:
                 pass
 
         from .backends import get_backend
-        from .watcher import watch_pid_cpu_idle
+        from .watcher import watch_pid_cpu_idle, pid_is_alive
+        from .cpu import is_cpu_active
 
         backend = get_backend()
         try:
@@ -69,6 +70,23 @@ class BackgroundMonitor:
                 except OSError as e:
                     _log(f"could not write signal file: {e}")
 
+            # Phase 1: Wait for Claude to become active at least once
+            # This prevents false-triggering if user takes >60s to type first prompt
+            _log("waiting for Claude to become active for the first time...")
+            became_active = False
+            while pid_is_alive(claude_pid):
+                if is_cpu_active(claude_pid, threshold=2.0):
+                    became_active = True
+                    _log("Claude became active — starting idle monitoring")
+                    break
+                time.sleep(2.0)
+
+            if not became_active:
+                _log("Claude exited before becoming active")
+                _on_exit()
+                return
+
+            # Phase 2: Now watch for idle — Claude was active, now wait for it to go quiet
             watch_pid_cpu_idle(
                 claude_pid,
                 idle_threshold=idle_threshold,

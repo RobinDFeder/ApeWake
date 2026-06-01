@@ -6,9 +6,11 @@ structured diff of everything that changed (committed or not) afterwards.
 All git operations fail gracefully if the directory is not a git repo.
 """
 
+import os
 import subprocess
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import List, Optional, Set
 
 
 @dataclass
@@ -31,16 +33,14 @@ class DiffManager:
         self._baseline: Optional[str] = None
         self._in_git_repo: bool = True
 
-    # ── internal ──────────────────────────────────────────────────────────────
-
-    def _git(self, *args: str) -> Optional[str]:
+    def _git(self, *args: str, timeout: int = 15) -> Optional[str]:
         try:
             result = subprocess.run(
                 ["git"] + list(args),
                 cwd=self._cwd,
                 capture_output=True,
                 text=True,
-                timeout=15,
+                timeout=timeout,
             )
             if result.returncode != 0:
                 return None
@@ -49,111 +49,119 @@ class DiffManager:
             return None
 
     def _check_repo(self) -> bool:
-        out = self._git("rev-parse", "--is-inside-work-tree")
+        out = self._git("rev-parse", "--is-inside-work-tree", timeout=5)
         return out is not None and out.strip() == "true"
 
-    # ── public API ────────────────────────────────────────────────────────────
-
     def snapshot(self, working_dir: str) -> bool:
-        """
-        Record current HEAD as the baseline for later diffing.
-        Returns False if not in a git repo.
-        """
         self._cwd = working_dir
         if not self._check_repo():
             self._in_git_repo = False
             return False
-        head = self._git("rev-parse", "HEAD")
+        head = self._git("rev-parse", "HEAD", timeout=5)
         if head:
             self._baseline = head.strip()
         return True
 
     def get_diff(self) -> List[FileDiff]:
         """
-        Return a structured diff of everything that changed since snapshot().
-        Covers:
-          - Modified tracked files (committed or not)
-          - Staged changes
-          - New untracked files (Claude creates files without committing)
-        Returns an empty list if not in a git repo or nothing changed.
+        Return structured diff of everything changed since snapshot().
+        Runs git commands in parallel for speed.
         """
         if not self._in_git_repo:
             return []
 
+        # Run all three git queries in parallel
+        def _get_tracked() -> Optional[str]:
+            if self._baseline:
+                return self._git("diff", self._baseline)
+            return None
+
+        def _get_staged() -> Optional[str]:
+            return self._git("diff", "--cached")
+
+        def _get_untracked() -> Optional[str]:
+            return self._git("ls-files", "--others", "--exclude-standard")
+
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            f_tracked   = ex.submit(_get_tracked)
+            f_staged    = ex.submit(_get_staged)
+            f_untracked = ex.submit(_get_untracked)
+            tracked_raw   = f_tracked.result()
+            staged_raw    = f_staged.result()
+            untracked_raw = f_untracked.result()
+
         results: List[FileDiff] = []
+        seen: Set[str] = set()
 
-        # 1. Diff of modified tracked files against baseline
-        if self._baseline:
-            raw = self._git("diff", self._baseline)
-            if raw and raw.strip():
-                results.extend(_parse_diff(raw))
-
-        # 2. Staged changes not yet in a commit
-        staged = self._git("diff", "--cached")
-        if staged and staged.strip():
-            for fd in _parse_diff(staged):
-                if not any(f.filename == fd.filename for f in results):
+        # 1. Modified tracked files
+        if tracked_raw and tracked_raw.strip():
+            for fd in _parse_diff(tracked_raw):
+                if fd.filename not in seen:
+                    seen.add(fd.filename)
                     results.append(fd)
 
-        # 3. Untracked new files — Claude creates these without committing
-        untracked = self._git("ls-files", "--others", "--exclude-standard")
-        if untracked:
-            for filepath in untracked.strip().splitlines():
-                filepath = filepath.strip()
-                if not filepath:
-                    continue
-                # Already captured above?
-                if any(f.filename == filepath for f in results):
-                    continue
-                # Read the file content and build a synthetic FileDiff
+        # 2. Staged changes
+        if staged_raw and staged_raw.strip():
+            for fd in _parse_diff(staged_raw):
+                if fd.filename not in seen:
+                    seen.add(fd.filename)
+                    results.append(fd)
+
+        # 3. Untracked new files — read in parallel
+        if untracked_raw:
+            filepaths = [
+                fp.strip() for fp in untracked_raw.strip().splitlines()
+                if fp.strip() and fp.strip() not in seen
+            ]
+
+            def _read_untracked(filepath: str) -> Optional[FileDiff]:
                 try:
-                    import os
                     full_path = os.path.join(self._cwd or ".", filepath)
                     with open(full_path, "r", errors="replace") as fh:
                         lines = fh.readlines()
                     hunk_lines = ["+" + l.rstrip("\n") for l in lines]
-                    hunk = Hunk(
-                        header=f"@@ -0,0 +1,{len(lines)} @@",
-                        lines=hunk_lines,
-                    )
-                    fd = FileDiff(
+                    return FileDiff(
                         filename=filepath,
-                        hunks=[hunk],
+                        hunks=[Hunk(
+                            header=f"@@ -0,0 +1,{len(lines)} @@",
+                            lines=hunk_lines,
+                        )],
                         additions=len(lines),
                         deletions=0,
                     )
-                    results.append(fd)
                 except OSError:
-                    pass
+                    return None
+
+            with ThreadPoolExecutor(max_workers=8) as ex:
+                futures = {ex.submit(_read_untracked, fp): fp for fp in filepaths}
+                for future in as_completed(futures):
+                    fd = future.result()
+                    if fd is not None:
+                        results.append(fd)
+                        seen.add(fd.filename)
 
         return results
 
     def revert_file(self, filename: str) -> bool:
-        """Revert or delete a single file to the snapshot baseline."""
         if not self._in_git_repo:
             return False
-        import os
-        # Check if file is untracked (new file created by Claude)
-        untracked = self._git("ls-files", "--others", "--exclude-standard", "--", filename)
+        untracked = self._git(
+            "ls-files", "--others", "--exclude-standard", "--", filename
+        )
         if untracked and untracked.strip():
-            # New file — just delete it
             try:
                 full_path = os.path.join(self._cwd or ".", filename)
                 os.remove(full_path)
                 return True
             except OSError:
                 return False
-        # Tracked file — restore to baseline
         if self._baseline:
             return self._git("checkout", self._baseline, "--", filename) is not None
         return False
 
     def revert_all(self) -> bool:
-        """Revert all changes and delete all new files created since snapshot."""
         if not self._in_git_repo:
             return False
-        import os
-        # Delete untracked files
         untracked = self._git("ls-files", "--others", "--exclude-standard")
         if untracked:
             for filepath in untracked.strip().splitlines():
@@ -161,22 +169,17 @@ class DiffManager:
                 if not filepath:
                     continue
                 try:
-                    full_path = os.path.join(self._cwd or ".", filepath)
-                    os.remove(full_path)
+                    os.remove(os.path.join(self._cwd or ".", filepath))
                 except OSError:
                     pass
-        # Restore tracked files to baseline
         if self._baseline:
             self._git("reset", self._baseline, "--", ".")
             self._git("checkout", "--", ".")
         return True
 
     def keep_all(self) -> None:
-        """Keep all changes as-is (no-op — working tree stays unchanged)."""
         pass
 
-
-# ── diff parser ───────────────────────────────────────────────────────────────
 
 def _parse_diff(raw: str) -> List[FileDiff]:
     files: List[FileDiff] = []
