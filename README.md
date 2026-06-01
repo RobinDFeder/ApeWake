@@ -47,7 +47,7 @@ Launches a three-phase session:
 
 1. **Config screen** — pick an approval mode (see below)
 2. **Claude session** — Claude Code runs in a PTY relay; sleep lock is held; prompts are auto-approved per your chosen mode
-3. **Diff review** — when Claude goes idle, a side-by-side diff lets you keep or revert changes file by file
+3. **Diff review** — when Claude goes idle or you terminate that session, a side-by-side diff lets you keep or revert changes file by file
 
 ### Skip the config screen
 
